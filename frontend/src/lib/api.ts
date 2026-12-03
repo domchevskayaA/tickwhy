@@ -1,4 +1,5 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+// "/" (or "") means the API is served from the same origin under /api (Houston).
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 
 export const RANGES = ["1M", "3M", "6M", "1Y", "2Y", "5Y"] as const;
 export type RangeKey = (typeof RANGES)[number];
@@ -165,7 +166,9 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
     throw new Error(
-      `Can't reach the backend at ${API_URL}. Check that it's running and that its CORS_ORIGINS includes ${window.location.origin}.`,
+      API_URL
+        ? `Can't reach the backend at ${API_URL}. Check that it's running and that its CORS_ORIGINS includes ${window.location.origin}.`
+        : "Can't reach the backend. Please try again in a moment.",
     );
   }
 }
