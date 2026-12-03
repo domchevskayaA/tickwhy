@@ -51,6 +51,7 @@ nomad job run -var image_tag=<old-sha> deploy/tickwhy-api.nomad.hcl   # or re-de
 
 ## Notes
 
-- `tickwhy-api` runs **one** instance on purpose: the cache, rate limiters and AI usage limits live in memory. `tickwhy-web` is stateless and runs two.
+- Production runs two copies of each job. `tickwhy-web` is stateless. `tickwhy-api` keeps its cache, rate limiters and AI usage limits in memory, per copy, so its job file splits the free-tier data limits and the daily AI cap between the copies (`FINNHUB_RATE_PER_MIN`, `TWELVEDATA_RATE_PER_MIN`, `ANALYZE_LIMIT_PER_DAY`). Rescale them if you change `count`. The per-visitor hourly AI limit stays at 5 per copy, so a visitor whose requests land on both copies can get up to 10.
+- The production API also accepts cross-origin calls from `https://tickwhy.vercel.app` (the Vercel copy of the frontend, built with `NEXT_PUBLIC_API_URL=https://tickwhy.app`).
 - The frontend Docker build runs once natively (`--platform=$BUILDPLATFORM`) and only the small runtime stage is per-arch, so Next's native compiler never runs under QEMU. `sharp` is stripped from the image (it's only for `next/image`, which is disabled in this build).
 - The Vercel deployment keeps working unchanged: `NEXT_OUTPUT=standalone` is only set in the Docker build.

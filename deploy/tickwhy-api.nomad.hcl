@@ -16,9 +16,10 @@ job "tickwhy-api" {
   node_pool   = "all"
 
   group "api" {
-    # Exactly one: the cache, rate limiters and AI usage limits live in memory.
-    # Scaling out would multiply the AI spend limits and split the cache.
-    count = 1
+    # Two copies for resilience. The cache, rate limiters and AI usage limits
+    # live in memory, per copy, so the limits in `env` below are split between
+    # them. If you change `count`, rescale those limits to keep the same totals.
+    count = 2
 
     network {
       port "http" {
@@ -74,7 +75,16 @@ job "tickwhy-api" {
 
       env {
         PORT               = "${NOMAD_PORT_http}"
-        CORS_ORIGINS       = "[\"https://tickwhy.app\"]"
+        # tickwhy.app calls the API on the same origin; the Vercel copy of the
+        # frontend calls it cross-origin.
+        CORS_ORIGINS       = "[\"https://tickwhy.app\", \"https://tickwhy.vercel.app\"]"
+
+        # Per-copy limits = site-wide totals / count (2), so the free-tier data
+        # limits and the daily AI cap stay the same as with one copy.
+        FINNHUB_RATE_PER_MIN    = "30"  # Finnhub free tier: 60/min in total
+        TWELVEDATA_RATE_PER_MIN = "4"   # Twelve Data free tier: 8/min in total
+        ANALYZE_LIMIT_PER_DAY   = "50"  # 100 AI analyses/day in total
+
         LANGSMITH_TRACING  = "true"
         LANGSMITH_PROJECT  = "tickwhy"
         LANGSMITH_ENDPOINT = "https://eu.api.smith.langchain.com"
