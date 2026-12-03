@@ -16,7 +16,8 @@ job "tickwhy-api-staging" {
   node_pool   = "all"
 
   group "api" {
-    # Exactly one: the cache, rate limiters and AI usage limits live in memory.
+    # One copy is enough for staging. State is shared through Postgres, as in
+    # production, so this could be raised without changing any limits.
     count = 1
 
     network {
@@ -71,8 +72,19 @@ job "tickwhy-api-staging" {
         env         = true
       }
 
+      # Same Postgres as production (there is no staging database), but its own
+      # schema, so staging never shares cache entries or usage counts with prod.
+      template {
+        data        = <<-EOF
+          {{ with secret "kv/data/apps/tickwhy/prod/postgres/dsn" }}DATABASE_URL={{ .Data.data.dsn }}{{ end }}
+        EOF
+        destination = "secrets/db.env"
+        env         = true
+      }
+
       env {
         PORT               = "${NOMAD_PORT_http}"
+        DATABASE_SCHEMA    = "staging"
         CORS_ORIGINS       = "[\"https://tickwhy-staging.0xhub.sh\"]"
         LANGSMITH_TRACING  = "true"
         LANGSMITH_PROJECT  = "tickwhy-staging"

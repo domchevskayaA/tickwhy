@@ -20,7 +20,7 @@ BASE_URL = "https://api.twelvedata.com"
 HISTORY_BARS = 1400
 
 _client = httpx.AsyncClient(base_url=BASE_URL, timeout=20.0)
-_limiter = RateLimiter(get_settings().twelvedata_rate_per_min)
+_limiter = RateLimiter("twelvedata", get_settings().twelvedata_rate_per_min)
 
 
 class TwelveDataError(RuntimeError):

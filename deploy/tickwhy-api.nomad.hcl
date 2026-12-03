@@ -16,10 +16,19 @@ job "tickwhy-api" {
   node_pool   = "all"
 
   group "api" {
-    # Two copies for resilience. The cache, rate limiters and AI usage limits
-    # live in memory, per copy, so the limits in `env` below are split between
-    # them. If you change `count`, rescale those limits to keep the same totals.
+    # Two copies for resilience. They share the cache, the data-provider rate
+    # limiters and the AI usage limits through Postgres (DATABASE_URL below), so
+    # the limits apply to the whole site however many copies run.
     count = 2
+
+    # Replace one copy at a time; if the new version doesn't become healthy,
+    # roll back to the last working one automatically.
+    update {
+      max_parallel     = 1
+      min_healthy_time = "10s"
+      healthy_deadline = "3m"
+      auto_revert      = true
+    }
 
     network {
       port "http" {
@@ -73,18 +82,20 @@ job "tickwhy-api" {
         env         = true
       }
 
+      # Postgres for the state the copies share (tables are created on startup).
+      template {
+        data        = <<-EOF
+          {{ with secret "kv/data/apps/tickwhy/prod/postgres/dsn" }}DATABASE_URL={{ .Data.data.dsn }}{{ end }}
+        EOF
+        destination = "secrets/db.env"
+        env         = true
+      }
+
       env {
         PORT               = "${NOMAD_PORT_http}"
         # tickwhy.app calls the API on the same origin; the Vercel copy of the
         # frontend calls it cross-origin.
         CORS_ORIGINS       = "[\"https://tickwhy.app\", \"https://tickwhy.vercel.app\"]"
-
-        # Per-copy limits = site-wide totals / count (2), so the free-tier data
-        # limits and the daily AI cap stay the same as with one copy.
-        FINNHUB_RATE_PER_MIN    = "30"  # Finnhub free tier: 60/min in total
-        TWELVEDATA_RATE_PER_MIN = "4"   # Twelve Data free tier: 8/min in total
-        ANALYZE_LIMIT_PER_DAY   = "50"  # 100 AI analyses/day in total
-
         LANGSMITH_TRACING  = "true"
         LANGSMITH_PROJECT  = "tickwhy"
         LANGSMITH_ENDPOINT = "https://eu.api.smith.langchain.com"

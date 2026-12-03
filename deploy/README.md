@@ -24,7 +24,7 @@ Images are multi-arch (`linux/amd64` + `linux/arm64`) because Houston mixes x86 
      ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
      LANGSMITH_API_KEY="$LANGSMITH_API_KEY"
    ```
-   Non-secret settings (`CORS_ORIGINS`, LangSmith project/endpoint) live in the job files' `env` blocks.
+   Non-secret settings (`CORS_ORIGINS`, LangSmith project/endpoint) live in the job files' `env` blocks. The Postgres connection string (`kv/apps/tickwhy/prod/postgres/dsn`) is provisioned by the Houston operator.
 3. Public domain: the Houston operator must add `tickwhy.app` to the public-domain list and the Cloudflare Tunnel. Until then, the production jobs run but `https://tickwhy.app` isn't routed.
 
 ## Deploy
@@ -51,7 +51,8 @@ nomad job run -var image_tag=<old-sha> deploy/tickwhy-api.nomad.hcl   # or re-de
 
 ## Notes
 
-- Production runs two copies of each job. `tickwhy-web` is stateless. `tickwhy-api` keeps its cache, rate limiters and AI usage limits in memory, per copy, so its job file splits the free-tier data limits and the daily AI cap between the copies (`FINNHUB_RATE_PER_MIN`, `TWELVEDATA_RATE_PER_MIN`, `ANALYZE_LIMIT_PER_DAY`). Rescale them if you change `count`. The per-visitor hourly AI limit stays at 5 per copy, so a visitor whose requests land on both copies can get up to 10.
+- Production runs two copies of each job. `tickwhy-web` is stateless. The `tickwhy-api` copies share their cache, data-provider rate limiters and AI usage limits through Postgres (`kv/apps/tickwhy/prod/postgres/dsn` → `DATABASE_URL`), so the limits apply to the whole site and `count` can change freely. Staging uses the same database but its own schema (`DATABASE_SCHEMA=staging`), so it never shares cache entries or usage counts with production.
+- `tickwhy-api` rolls out one copy at a time and reverts automatically if the new version doesn't pass its health check.
 - The production API also accepts cross-origin calls from `https://tickwhy.vercel.app` (the Vercel copy of the frontend, built with `NEXT_PUBLIC_API_URL=https://tickwhy.app`).
 - The frontend Docker build runs once natively (`--platform=$BUILDPLATFORM`) and only the small runtime stage is per-arch, so Next's native compiler never runs under QEMU. `sharp` is stripped from the image (it's only for `next/image`, which is disabled in this build).
 - The Vercel deployment keeps working unchanged: `NEXT_OUTPUT=standalone` is only set in the Docker build.

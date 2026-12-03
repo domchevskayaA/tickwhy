@@ -23,9 +23,15 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = ["http://localhost:3000"]
 
+    # Postgres for state shared between API replicas: the cache, the rate limiters
+    # above and the AI usage limits below. Empty keeps them in this process's
+    # memory, which is fine for a single process (e.g. local development).
+    database_url: str = ""
+    database_schema: str = "public"  # e.g. "staging" to share a database with prod
+
     # Cost protection for AI analyses (0 disables a limit).
     analyze_limit_per_hour: int = 5  # per visitor IP
-    analyze_limit_per_day: int = 100  # whole site
+    analyze_limit_per_day: int = 100  # whole site (per process without DATABASE_URL)
     analysis_cache_hours: float = 12  # repeat analyses of the same symbol/range are free
 
     # Big-move detection

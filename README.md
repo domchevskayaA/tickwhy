@@ -209,8 +209,10 @@ backend/
   app/
     main.py              FastAPI app and all HTTP endpoints (incl. SSE streaming)
     config.py            Settings loaded from .env
-    cache.py             In-memory TTL cache
+    cache.py             TTL cache (memory, plus Postgres when configured)
     ratelimit.py         Per-minute rate limiter for data providers
+    usage.py             Limits on AI analyses (per visitor and per day)
+    db.py                Optional Postgres for state shared between replicas
     clients/
       finnhub.py         Symbols, profile, quote, company & market news, earnings
       twelvedata.py      Daily price history (5 years, cached)
@@ -287,7 +289,7 @@ The free data tiers are small, so the backend is careful with requests:
 - **Cache times:** news 15 minutes, quotes 30 seconds, profiles and the symbol list 24 hours, earnings 6 hours.
 - A **stock page** needs 3 price requests (stock, SPY, sector ETF).
 - An **index page's sector panel** needs 12 (index + 11 sector ETFs). On the free tier the **first load takes about a minute**, then it's instant for an hour. The chart itself loads right away.
-- The cache is in memory, so it resets when the backend restarts.
+- By default the cache, rate limiters and AI usage limits are kept in memory, so they reset when the backend restarts. Set `DATABASE_URL` to a Postgres database to keep them there instead: they then survive restarts and are shared by every backend process, which is what lets production run several replicas. The backend creates its tables on startup. If Postgres becomes unreachable while the backend is running, it falls back to memory rather than failing requests.
 
 ## LangSmith tracing
 
@@ -343,7 +345,7 @@ In the Claude desktop app, `.claude/launch.json` defines `frontend` and `backend
 - **News coverage is incomplete.** Finnhub's free tier keeps about a year of company news, and its general market feed covers only recent days. For older index moves, the macro story may be missing, and the AI will then say the cause is unclear.
 - **Indexes are tracked via ETFs** (SPY, QQQ, DIA, IWM) rather than the index values themselves.
 - **Sector-ETF fit** is tight for the S&P 500 and Nasdaq-100, looser for the Dow (price-weighted), and loosest for the Russell 2000 (small caps don't track the large-cap sector ETFs closely).
-- **In-memory cache** doesn't survive restarts and isn't shared between multiple backend processes.
+- **Without Postgres** (`DATABASE_URL` unset), the cache and limits don't survive restarts and aren't shared between backend processes.
 - **Daily data only**: no intraday charts.
 
 ---

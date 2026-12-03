@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
 
 from dotenv import load_dotenv
@@ -13,12 +15,27 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.agent.graph import analyze_moves, graph, select_moves_to_explain
 from app.agent.index_graph import index_graph
-from app import cache, usage
+from app import cache, db, usage
 from app.clients import finnhub, twelvedata
 from app.config import get_settings
 from app.services import indexes, market, moves
 
-app = FastAPI(title="Tickwhy API")
+# Our own loggers at INFO; libraries only from WARNING (httpx logs request URLs at
+# INFO, and Finnhub's carry the API key).
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+logging.getLogger("tickwhy").setLevel(logging.INFO)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await db.connect()
+    pruner = asyncio.create_task(db.prune_forever())
+    yield
+    pruner.cancel()
+    await db.close()
+
+
+app = FastAPI(title="Tickwhy API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -40,6 +57,7 @@ async def health():
         "finnhub": bool(s.finnhub_api_key),
         "twelvedata": bool(s.twelvedata_api_key),
         "model": s.claude_model,
+        "shared_state": "postgres" if db.pool is not None else "memory",
     }
 
 
@@ -140,7 +158,7 @@ async def news(
 async def analyze(request: Request, symbol: str, range: market.RangeKey = "1Y"):
     """Run the LangGraph analysis and stream progress as server-sent events."""
     symbol = symbol.upper()
-    return _stream_graph(
+    return await _stream_graph(
         request,
         f"stock:{symbol}:{range}",
         graph,
@@ -251,7 +269,7 @@ async def index_news(
 @app.post("/api/indexes/{index_id}/analyze")
 async def analyze_index(request: Request, index_id: str, range: market.RangeKey = "1Y"):
     index = _index_or_404(index_id)
-    return _stream_graph(
+    return await _stream_graph(
         request,
         f"index:{index['id']}:{range}",
         index_graph,
@@ -267,10 +285,10 @@ async def analyze_index(request: Request, index_id: str, range: market.RangeKey 
 # ── streaming ───────────────────────────────────────────────────────────────
 
 
-def _stream_graph(request: Request, key: str, compiled, inputs: dict, config: dict):
+async def _stream_graph(request: Request, key: str, compiled, inputs: dict, config: dict):
     """Stream a graph run as SSE, serving repeat runs from cache and enforcing usage limits."""
     cache_key = f"analysis:{key}:{date.today()}"
-    if replay := cache.get(cache_key):
+    if replay := await cache.get(cache_key):
         async def cached_events():
             for event, data in replay:
                 yield _sse(event, data)
@@ -278,7 +296,7 @@ def _stream_graph(request: Request, key: str, compiled, inputs: dict, config: di
         return _sse_response(cached_events())
 
     ip = request.client.host if request.client else "unknown"
-    if reason := usage.try_start_analysis(ip):
+    if reason := await usage.try_start_analysis(ip):
         return JSONResponse(status_code=429, content={"detail": reason})
 
     async def events():
@@ -297,7 +315,7 @@ def _stream_graph(request: Request, key: str, compiled, inputs: dict, config: di
         if not failed and any(e == "summarize" and "summary" in d for e, d in recorded):
             hours = get_settings().analysis_cache_hours
             if hours > 0:
-                cache.put(cache_key, hours * 3600, recorded + [("done", {})])
+                await cache.put(cache_key, hours * 3600, recorded + [("done", {})])
         yield _sse("done", {})
 
     return _sse_response(events())

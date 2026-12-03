@@ -17,7 +17,7 @@ BASE_URL = "https://finnhub.io/api/v1"
 
 # Large responses (e.g. the full symbol list) are served via a redirect to a file download.
 _client = httpx.AsyncClient(base_url=BASE_URL, timeout=60.0, follow_redirects=True)
-_limiter = RateLimiter(get_settings().finnhub_rate_per_min)
+_limiter = RateLimiter("finnhub", get_settings().finnhub_rate_per_min)
 
 
 class FinnhubError(RuntimeError):
